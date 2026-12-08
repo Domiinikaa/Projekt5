@@ -54,6 +54,7 @@ namespace cxx {
                 return previous;
             }
 
+            // Operator != kompilator wyprowadza z == (C++20).
             bool operator==(const_iterator const &) const noexcept = default;
 
         private:
