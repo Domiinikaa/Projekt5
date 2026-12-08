@@ -1,3 +1,6 @@
+// Nazwy są w stylu biblioteki standardowej (snake_case), tak jak wymagany
+// interfejs.
+
 #ifndef STACK_H
 #define STACK_H
 
@@ -30,7 +33,7 @@ namespace cxx {
             using pointer = K const *;
             using reference = K const &;
 
-            const_iterator() = default;
+            const_iterator() noexcept = default;
 
             reference operator*() const noexcept {
                 return current->first;
@@ -56,10 +59,12 @@ namespace cxx {
         private:
             friend stack;
 
-            explicit const_iterator(typename data::key_iterator position) noexcept
+            using key_iterator = typename data::key_iterator;
+
+            explicit const_iterator(key_iterator position) noexcept
                 : current(position) {}
 
-            typename data::key_iterator current{};
+            key_iterator current{};
         };
 
         // O(1).
@@ -94,26 +99,20 @@ namespace cxx {
 
         // O(1).
         void pop() {
-            if (size() == 0) {
-                throw std::invalid_argument("stack::pop: pusty stos");
-            }
+            check_not_empty();
             modify([](data &own) { own.pop(); });
         }
 
         // O(log n).
         void pop(K const &key) {
-            if (count(key) == 0) {
-                throw std::invalid_argument("stack::pop: brak klucza");
-            }
+            check_contains(key);
             modify([&](data &own) { own.pop(key); });
         }
 
         // O(1). Daje dostęp do zmiany wartości, więc najpierw robi dane tylko
         // swoimi, a następna kopia stosu musi być pełna.
         std::pair<K const &, V &> front() {
-            if (size() == 0) {
-                throw std::invalid_argument("stack::front: pusty stos");
-            }
+            check_not_empty();
             modify([](data &) {});
             unshareable = true;
             return shared->front();
@@ -121,18 +120,14 @@ namespace cxx {
 
         // O(1).
         std::pair<K const &, V const &> front() const {
-            if (size() == 0) {
-                throw std::invalid_argument("stack::front: pusty stos");
-            }
+            check_not_empty();
             return std::as_const(*shared).front();
         }
 
         // O(log n). Szukanie odbywa się w modify, więc gdy komparator zgłosi
         // wyjątek po skopiowaniu danych, stos zostaje przy starych danych.
         V &front(K const &key) {
-            if (count(key) == 0) {
-                throw std::invalid_argument("stack::front: brak klucza");
-            }
+            check_contains(key);
             V *found = nullptr;
             modify([&](data &own) { found = std::addressof(own.front(key)); });
             unshareable = true;
@@ -141,9 +136,7 @@ namespace cxx {
 
         // O(log n).
         V const &front(K const &key) const {
-            if (count(key) == 0) {
-                throw std::invalid_argument("stack::front: brak klucza");
-            }
+            check_contains(key);
             return std::as_const(*shared).front(key);
         }
 
@@ -157,37 +150,58 @@ namespace cxx {
             return shared ? shared->count(key) : 0;
         }
 
-        // O(n), a O(1), gdy dane są współdzielone.
+        // O(n). Własne dane czyści w miejscu, więc cend() pozostaje ważny,
+        // a współdzielonych nie kopiuje, tylko przestaje ich używać (O(1)).
         void clear() noexcept {
-            shared.reset();
+            if (shared.use_count() == 1) {
+                shared->clear();
+            }
+            else {
+                shared.reset();
+            }
             unshareable = false;
         }
 
         // O(1).
         const_iterator cbegin() const noexcept {
-            return shared ? const_iterator(shared->keys_begin()) : const_iterator();
+            return shared ? const_iterator(shared->keys_begin())
+                          : const_iterator();
         }
 
         // O(1).
         const_iterator cend() const noexcept {
-            return shared ? const_iterator(shared->keys_end()) : const_iterator();
+            return shared ? const_iterator(shared->keys_end())
+                          : const_iterator();
         }
 
     private:
-        // Wykonuje operation na danych, które ma tylko ten stos. Gdy dane są
-        // współdzielone (albo ich nie ma), operation działa na nowej kopii,
-        // którą stos przejmuje dopiero po sukcesie. Wyjątek z kopiowania lub
-        // z operation nie zmienia więc stosu ani nie unieważnia iteratorów,
-        // a w miejscu silną gwarancję dają same operacje klasy data.
-        // Udana modyfikacja unieważnia referencje z front, więc potem znowu
-        // wolno współdzielić dane.
+        void check_not_empty() const {
+            if (size() == 0) {
+                throw std::invalid_argument("stack: pusty stos");
+            }
+        }
+
+        void check_contains(K const &key) const {
+            if (count(key) == 0) {
+                throw std::invalid_argument("stack: brak klucza");
+            }
+        }
+
+        // Wykonuje operation na danych, które ma tylko ten stos: własnych
+        // albo, gdy są współdzielone lub ich nie ma, na nowej kopii, którą
+        // stos przejmuje dopiero po sukcesie. Wyjątek nie zmienia więc stosu
+        // ani iteratorów, a w miejscu silną gwarancję dają operacje klasy
+        // data. Zmiana unieważnia referencje z front, więc znów wolno
+        // współdzielić dane.
         template <typename Operation>
         void modify(Operation operation) {
             if (shared.use_count() == 1) {
                 operation(*shared);
-            } else {
-                std::shared_ptr<data> own = shared ? std::make_shared<data>(*shared)
-                                                   : std::make_shared<data>();
+            }
+            else {
+                std::shared_ptr<data> own =
+                    shared ? std::make_shared<data>(*shared)
+                           : std::make_shared<data>();
                 operation(*own);
                 shared = std::move(own);
             }
