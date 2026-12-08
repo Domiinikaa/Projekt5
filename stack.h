@@ -67,8 +67,9 @@ namespace cxx {
             key_iterator current{};
         };
 
-        // O(1).
-        stack() noexcept = default;
+        // O(1). Tworzy dane od razu, żeby iteratory pustego stosu pozostały
+        // ważne po pierwszym push.
+        stack() : shared(std::make_shared<data>()) {}
 
         // O(1). Gdy ktoś może zmieniać wartości oryginału przez referencję
         // z front, kopia musi być pełna (O(n log n)), bo inaczej zmiana byłaby
